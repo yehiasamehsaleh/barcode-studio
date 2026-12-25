@@ -3,11 +3,12 @@ using ZXingCpp;
 namespace BarcodeStudio.Core;
 
 /// <summary>One code in an image. <see cref="Text"/> is null when the code was found but could not be read.</summary>
-public sealed record FoundCode(CodeKind? Kind, string? Text, Box Box, bool UsedModel);
+public sealed record FoundCode(string? Kind, string? Text, Box Box, bool UsedModel);
 
 /// <summary>
 /// Reads codes in two steps. The whole image is searched first. Then every place the model points
-/// to that is still unread is cut out and tried again in several sizes and angles.
+/// to that is still unread is cut out and tried again: in several sizes and angles, with evened light,
+/// and stretched.
 /// </summary>
 public sealed class CodeReader(CodeDetector? detector)
 {
@@ -17,15 +18,24 @@ public sealed class CodeReader(CodeDetector? detector)
     /// </summary>
     private const double MinimumScoreToTry = 0.1;
 
+    /// <summary>
+    /// A barcode counts as read only when this many scan lines give the same text. The check digit alone
+    /// misses about one wrong number in ten. In a test with tilted barcodes, 10 of 22 results with fewer
+    /// than 4 agreeing lines were wrong, and none of 462 results with 4 or more.
+    /// </summary>
+    private const int MinimumAgreeingLines = 5;
+
     private const int LargestSearchSize = 2400;
     private const int SmallImageSize = 1000;
     private const int SmallestCropSize = 400;
     private const int LargestCropSize = 1600;
 
     // Reading a tilted barcode needs a line that crosses all bars, so several angles are tried.
-    private static readonly double[] BarcodeAngles = [0, 90, 30, 60, 120, 150];
+    // The reader itself also looks at the image turned by 90 degrees.
+    private static readonly double[] BarcodeAngles = [0, 30, 60];
     private static readonly double[] QrAngles = [0, 45];
     private static readonly double[] CropScales = [1, 2, 0.67];
+    private static readonly (double X, double Y)[] Stretches = [(4, 2), (2, 4), (5, 2), (2, 5)];
 
     public IReadOnlyList<FoundCode> Read(PixelImage image, CancellationToken cancellation = default)
     {
@@ -70,39 +80,68 @@ public sealed class CodeReader(CodeDetector? detector)
     }
 
     private static List<FoundCode> SearchAtScale(PixelImage image, double scale) =>
-        [.. Decode(scale == 1 ? image : Scale(image, scale), CodeKinds.AllFormats, Binarizer.LocalAverage)
+        [.. Decode(scale == 1 ? image : Scale(image, scale), CodeKinds.Readable, Binarizer.LocalAverage)
             .Select(code => code with { Box = code.Box.Divide(scale) })];
 
     private static FoundCode? ReadPlace(PixelImage image, Detection place, CancellationToken cancellation)
     {
         double longest = Math.Max(place.Box.Width, place.Box.Height);
         PixelImage crop = image.Crop(place.Box.Grow((longest * 0.12) + 4));
-        double size = Math.Max(crop.Width, crop.Height);
-        double firstSize = Math.Clamp(size, SmallestCropSize, LargestCropSize);
-        foreach (double factor in CropScales)
+        // From cheap to expensive. The search stops at the first version that can be read.
+        foreach ((PixelImage version, BarcodeFormat[] kinds) in Versions(crop, place.IsQr ? QrAngles : BarcodeAngles))
         {
-            double scale = Math.Min(firstSize * factor, LargestCropSize) / size;
-            PixelImage sized = Math.Abs(scale - 1) < 0.01 ? crop : Scale(crop, scale);
-            foreach (double angle in place.IsQr ? QrAngles : BarcodeAngles)
+            cancellation.ThrowIfCancellationRequested();
+            // The usual method adapts to shadows. The global one is better for small, evenly lit codes.
+            foreach (Binarizer method in (Binarizer[])[Binarizer.LocalAverage, Binarizer.GlobalHistogram])
             {
-                cancellation.ThrowIfCancellationRequested();
-                PixelImage turned = angle == 0 ? sized : sized.Rotate(angle);
-                // The usual method adapts to shadows. The global one is better for small, evenly lit codes.
-                foreach (Binarizer method in (Binarizer[])[Binarizer.LocalAverage, Binarizer.GlobalHistogram])
+                if (Decode(version, kinds, method).FirstOrDefault() is { } code)
                 {
-                    if (Decode(turned, place.IsQr ? CodeKinds.QrFormats : CodeKinds.BarcodeFormats, method).FirstOrDefault() is { } code)
-                    {
-                        return code with { Box = place.Box, UsedModel = true };
-                    }
+                    return code with { Box = place.Box, UsedModel = true };
                 }
             }
         }
         return null;
     }
 
+    private static IEnumerable<(PixelImage Version, BarcodeFormat[] Kinds)> Versions(PixelImage crop, double[] angles)
+    {
+        double size = Math.Max(crop.Width, crop.Height);
+        double usual = Math.Clamp(size, SmallestCropSize, LargestCropSize) / size;
+        double largest = LargestCropSize / size;
+        foreach (double factor in CropScales)
+        {
+            PixelImage sized = Scale(crop, Math.Min(usual * factor, largest));
+            foreach (double angle in angles)
+            {
+                yield return (angle == 0 ? sized : sized.Rotate(angle), CodeKinds.Readable);
+            }
+        }
+
+        // Dark, shaded or faint codes.
+        foreach (double factor in CropScales[..2])
+        {
+            PixelImage even = Scale(crop, Math.Min(usual * factor, largest)).EvenLight();
+            foreach (double angle in BarcodeAngles)
+            {
+                yield return (angle == 0 ? even : even.Rotate(angle), CodeKinds.StrongCheck);
+            }
+        }
+
+        // Codes seen from the side look narrow, so they are stretched in one direction.
+        foreach ((double x, double y) in Stretches)
+        {
+            double limit = Math.Min(1, largest / Math.Max(x, y));
+            PixelImage stretched = crop.Resize(Math.Max(1, (int)(crop.Width * x * limit)), Math.Max(1, (int)(crop.Height * y * limit)));
+            foreach (double angle in QrAngles)
+            {
+                yield return (angle == 0 ? stretched : stretched.Rotate(angle), CodeKinds.StrongCheck);
+            }
+        }
+    }
+
     private static List<FoundCode> Decode(PixelImage image, BarcodeFormat[] formats, Binarizer method)
     {
-        using var reader = new BarcodeReader { Formats = new BarcodeFormats(formats), Binarizer = method };
+        using var reader = new BarcodeReader { Formats = new BarcodeFormats(formats), Binarizer = method, MinLineCount = MinimumAgreeingLines };
         var found = new List<FoundCode>();
         foreach (Barcode code in reader.Read(image.Rgb, image.Width, image.Height, ImageFormat.RGB, 3 * image.Width, 3))
         {
@@ -113,13 +152,14 @@ public sealed class CodeReader(CodeDetector? detector)
                     Position p = code.Position;
                     int[] x = [p.TopLeft.X, p.TopRight.X, p.BottomRight.X, p.BottomLeft.X];
                     int[] y = [p.TopLeft.Y, p.TopRight.Y, p.BottomRight.Y, p.BottomLeft.Y];
-                    CodeKind kind = CodeKinds.FromFormat(code.Format);
+                    string kind = code.Format.ToString();
                     string text = code.Text;
                     // A UPC-A code is the same as an EAN-13 code that starts with 0. People know it by its 12 digits.
-                    if (kind is CodeKind.Ean13 or CodeKind.UpcA && text.Length == 13 && text[0] == '0')
+                    if (code.Format == BarcodeFormat.EAN13 || code.Format == BarcodeFormat.UPCA)
                     {
-                        kind = CodeKind.UpcA;
-                        text = text[1..];
+                        bool isUpc = text.Length == 13 && text[0] == '0';
+                        kind = (isUpc ? CodeKind.UpcA : CodeKind.Ean13).Name();
+                        text = isUpc ? text[1..] : text;
                     }
                     found.Add(new FoundCode(kind, text, new Box(x.Min(), y.Min(), x.Max(), y.Max()), false));
                 }

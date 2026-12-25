@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 
@@ -7,23 +6,32 @@ namespace BarcodeStudio.Core;
 /// <summary>A place in an image that looks like a code. It has not been read yet.</summary>
 public readonly record struct Detection(Box Box, bool IsQr, double Score);
 
-/// <summary>Finds barcodes and QR codes with the trained model.</summary>
+/// <summary>Finds barcodes and QR codes with a YOLOv8 model.</summary>
 public sealed class CodeDetector : IDisposable
 {
-    public const string ModelFileName = "code-detector.onnx";
+    public const string ModelFileName = "yolov8-codes.onnx";
 
-    /// <summary>The same value the training report uses for its recall and precision.</summary>
+    /// <summary>From this score on, a place is shown to the user even when it cannot be read.</summary>
     public const double DefaultMinimumScore = 0.4;
 
+    private const int InputSize = 640;
+    private const byte PaddingGray = 114;
+    private const double SameCodeOverlap = 0.6;
+
+    // The order of the classes in the model: 1d, aztec, datamatrix, pdf417, qrcode.
+    private const int BarcodeClass = 0;
+    private const int ClassCount = 5;
     private readonly InferenceSession session;
-    private readonly string[] classes;
-    private readonly int inputSize;
 
     public CodeDetector(string modelPath)
     {
         session = new InferenceSession(modelPath);
-        classes = JsonSerializer.Deserialize<string[]>(session.ModelMetadata.CustomMetadataMap["classes"]) ?? [];
-        inputSize = session.InputMetadata["image"].Dimensions[^1];
+        int[] output = session.OutputMetadata.Values.Single().Dimensions;
+        if (output.Length != 3 || output[1] != 4 + ClassCount)
+        {
+            session.Dispose();
+            throw new InvalidDataException($"{modelPath} is not the expected YOLOv8 model.");
+        }
     }
 
     /// <summary>Loads the model that is installed next to the program.</summary>
@@ -32,33 +40,62 @@ public sealed class CodeDetector : IDisposable
     public IReadOnlyList<Detection> Detect(PixelImage image, double minimumScore = DefaultMinimumScore)
     {
         ArgumentNullException.ThrowIfNull(image);
-        byte[] pixels = image.Resize(inputSize, inputSize).Rgb;
-        float[] input = new float[3 * inputSize * inputSize];
-        for (int i = 0; i < inputSize * inputSize; i++)
+
+        // The model expects a square. The photo keeps its proportions and is centred on gray.
+        double scale = (double)InputSize / Math.Max(image.Width, image.Height);
+        int width = Math.Clamp((int)Math.Round(image.Width * scale), 1, InputSize);
+        int height = Math.Clamp((int)Math.Round(image.Height * scale), 1, InputSize);
+        int left = (InputSize - width) / 2, top = (InputSize - height) / 2;
+        byte[] pixels = image.Resize(width, height).Rgb;
+        float[] input = new float[3 * InputSize * InputSize];
+        Array.Fill(input, PaddingGray / 255f);
+        for (int y = 0; y < height; y++)
         {
-            for (int channel = 0; channel < 3; channel++)
+            for (int x = 0; x < width; x++)
             {
-                input[(channel * inputSize * inputSize) + i] = pixels[(i * 3) + channel] / 255f;
+                for (int channel = 0; channel < 3; channel++)
+                {
+                    input[(((channel * InputSize) + y + top) * InputSize) + x + left] = pixels[(((y * width) + x) * 3) + channel] / 255f;
+                }
             }
         }
 
-        var tensor = new DenseTensor<float>(input, [3, inputSize, inputSize]);
-        using var output = session.Run([NamedOnnxValue.CreateFromTensor("image", tensor)], ["boxes", "labels", "scores"]);
-        float[] boxes = [.. output[0].AsTensor<float>()];
-        long[] labels = [.. output[1].AsTensor<long>()];
-        float[] scores = [.. output[2].AsTensor<float>()];
+        var tensor = new DenseTensor<float>(input, [1, 3, InputSize, InputSize]);
+        using var output = session.Run([NamedOnnxValue.CreateFromTensor(session.InputNames[0], tensor)]);
+        Tensor<float> values = output[0].AsTensor<float>();
 
-        double scaleX = (double)image.Width / inputSize, scaleY = (double)image.Height / inputSize;
-        var found = new List<Detection>();
-        for (int i = 0; i < scores.Length; i++)
+        var candidates = new List<Detection>();
+        for (int i = 0; i < values.Dimensions[2]; i++)
         {
-            if (scores[i] >= minimumScore)
+            int best = 0;
+            for (int kind = 1; kind < ClassCount; kind++)
             {
-                var box = new Box(boxes[i * 4] * scaleX, boxes[(i * 4) + 1] * scaleY, boxes[(i * 4) + 2] * scaleX, boxes[(i * 4) + 3] * scaleY);
-                found.Add(new Detection(box, classes[labels[i] - 1] == "qr", scores[i]));
+                best = values[0, 4 + kind, i] > values[0, 4 + best, i] ? kind : best;
+            }
+            float score = values[0, 4 + best, i];
+            if (score >= minimumScore)
+            {
+                double x = values[0, 0, i] - left, y = values[0, 1, i] - top;
+                double halfWidth = values[0, 2, i] / 2, halfHeight = values[0, 3, i] / 2;
+                var box = new Box(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight).Divide(scale);
+                candidates.Add(new Detection(box, best != BarcodeClass, score));
             }
         }
-        return found;
+        return KeepBestOfOverlapping(candidates);
+    }
+
+    /// <summary>The model reports each code several times. Only the most certain report of each is kept.</summary>
+    private static List<Detection> KeepBestOfOverlapping(List<Detection> candidates)
+    {
+        var kept = new List<Detection>();
+        foreach (Detection candidate in candidates.OrderByDescending(candidate => candidate.Score))
+        {
+            if (!kept.Any(other => other.Box.OverlapShare(candidate.Box) > SameCodeOverlap))
+            {
+                kept.Add(candidate);
+            }
+        }
+        return kept;
     }
 
     public void Dispose() => session.Dispose();

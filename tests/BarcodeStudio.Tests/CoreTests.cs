@@ -19,7 +19,7 @@ public sealed class CoreTests
         GeneratedCode code = CodeGenerator.Create(kind, text);
         Assert.Equal(expected, code.Text);
         FoundCode found = Assert.Single(new CodeReader(null).Read(code.ToImage(3)));
-        Assert.Equal((kind, expected), (found.Kind, found.Text));
+        Assert.Equal((kind.Name(), expected), (found.Kind, found.Text));
     }
 
     [Theory]
@@ -94,5 +94,47 @@ public sealed class CoreTests
         Assert.Empty(new CodeReader(null).Read(scene));
         FoundCode found = Assert.Single(new CodeReader(detector).Read(scene));
         Assert.Equal(("4006381333931", true), (found.Text, found.UsedModel));
+    }
+
+    [Fact]
+    public void Evening_the_light_keeps_a_pattern_and_removes_a_shadow()
+    {
+        // Stripes of 4 pixels that differ by only 12 levels, on a background that gets darker from left to right.
+        const int Size = 200;
+        byte[] rgb = [.. Enumerable.Range(0, Size * Size).SelectMany(i =>
+        {
+            int x = i % Size;
+            byte value = (byte)(200 - (x * 0.8) + (x / 4 % 2 == 0 ? 0 : 12));
+            return new[] { value, value, value };
+        })];
+        byte[] even = new PixelImage(Size, Size, rgb).EvenLight().ToRgbBytes();
+        int At(int x) => even[((100 * Size) + x) * 3];
+        foreach (int x in new[] { 40, 80, 120, 152 })
+        {
+            Assert.True(At(x + 6) - At(x + 2) > 20, $"stripe at {x}: {At(x + 2)} and {At(x + 6)}");
+            Assert.InRange(At(x + 2), 90, 127);
+        }
+    }
+
+    [Theory]
+    [InlineData(CodeKind.Qr, "https://example.com/shadow")]
+    [InlineData(CodeKind.Ean13, "400638133393")]
+    public void Very_dark_codes_are_read(CodeKind kind, string text)
+    {
+        using CodeDetector detector = CodeDetector.LoadDefault();
+        PixelImage scene = ImageFiles.ToPixels(Scene.Draw(900, 700, new Scene.Label(kind, text, 450, 350, 4, 4)));
+        PixelImage dark = new(scene.Width, scene.Height, [.. scene.ToRgbBytes().Select(value => (byte)(value * 0.12))]);
+        Assert.StartsWith(text, Assert.Single(new CodeReader(detector).Read(dark)).Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_tilted_barcode_is_never_reported_as_another_number()
+    {
+        using CodeDetector detector = CodeDetector.LoadDefault();
+        for (int angle = 0; angle < 180; angle += 9)
+        {
+            PixelImage scene = ImageFiles.ToPixels(Scene.Draw(700, 600, new Scene.Label(CodeKind.Ean13, "800523521244", 350, 300, angle, 2)));
+            Assert.All(new CodeReader(detector).Read(scene), code => Assert.True(code.Text is null or "8005235212442", $"at {angle} degrees: {code.Kind} {code.Text}"));
+        }
     }
 }

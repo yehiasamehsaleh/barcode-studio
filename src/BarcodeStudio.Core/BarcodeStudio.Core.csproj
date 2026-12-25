@@ -8,6 +8,6 @@
     <PackageReference Include="ZXingCpp" Version="0.5.6" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="../../model/code-detector.onnx" Link="code-detector.onnx" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../model/yolov8-codes.onnx" Link="yolov8-codes.onnx" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

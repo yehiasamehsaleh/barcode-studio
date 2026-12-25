@@ -59,7 +59,7 @@ return 0;
 static Box ToBox(double[] v) => new(v[0], v[1], v[2], v[3]);
 
 static bool Inside((bool IsQr, Box Box) labelled, FoundCode code) =>
-    labelled.IsQr == (code.Kind == CodeKind.Qr)
+    labelled.IsQr == (code.Kind == CodeKind.Qr.Name())
     && labelled.Box.Grow(5).Contains(code.Box.CenterX, code.Box.CenterY);
 
 // Each labelled code counts at most once.

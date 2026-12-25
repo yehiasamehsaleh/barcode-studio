@@ -11,7 +11,7 @@ internal sealed class ResultItem(FoundCode code, int number)
 
     public bool IsRead => Code.Text is not null;
 
-    public string Title => $"{number}. {(Code.Kind is { } kind ? kind.Name() : "Not readable")}";
+    public string Title => $"{number}. {(Code.Kind ?? "Not readable")}";
 
     public string Text => Code.Text is null ? "" : ShowHidden(Code.Text);
 
