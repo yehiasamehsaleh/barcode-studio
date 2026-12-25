@@ -15,14 +15,15 @@ public sealed class CodeDetector : IDisposable
     /// <summary>The same value the training report uses for its recall and precision.</summary>
     public const double DefaultMinimumScore = 0.4;
 
-    private const int InputSize = 320;
     private readonly InferenceSession session;
     private readonly string[] classes;
+    private readonly int inputSize;
 
     public CodeDetector(string modelPath)
     {
         session = new InferenceSession(modelPath);
         classes = JsonSerializer.Deserialize<string[]>(session.ModelMetadata.CustomMetadataMap["classes"]) ?? [];
+        inputSize = session.InputMetadata["image"].Dimensions[^1];
     }
 
     /// <summary>Loads the model that is installed next to the program.</summary>
@@ -31,23 +32,23 @@ public sealed class CodeDetector : IDisposable
     public IReadOnlyList<Detection> Detect(PixelImage image, double minimumScore = DefaultMinimumScore)
     {
         ArgumentNullException.ThrowIfNull(image);
-        byte[] pixels = image.Resize(InputSize, InputSize).Rgb;
-        float[] input = new float[3 * InputSize * InputSize];
-        for (int i = 0; i < InputSize * InputSize; i++)
+        byte[] pixels = image.Resize(inputSize, inputSize).Rgb;
+        float[] input = new float[3 * inputSize * inputSize];
+        for (int i = 0; i < inputSize * inputSize; i++)
         {
             for (int channel = 0; channel < 3; channel++)
             {
-                input[(channel * InputSize * InputSize) + i] = pixels[(i * 3) + channel] / 255f;
+                input[(channel * inputSize * inputSize) + i] = pixels[(i * 3) + channel] / 255f;
             }
         }
 
-        var tensor = new DenseTensor<float>(input, [3, InputSize, InputSize]);
+        var tensor = new DenseTensor<float>(input, [3, inputSize, inputSize]);
         using var output = session.Run([NamedOnnxValue.CreateFromTensor("image", tensor)], ["boxes", "labels", "scores"]);
         float[] boxes = [.. output[0].AsTensor<float>()];
         long[] labels = [.. output[1].AsTensor<long>()];
         float[] scores = [.. output[2].AsTensor<float>()];
 
-        double scaleX = (double)image.Width / InputSize, scaleY = (double)image.Height / InputSize;
+        double scaleX = (double)image.Width / inputSize, scaleY = (double)image.Height / inputSize;
         var found = new List<Detection>();
         for (int i = 0; i < scores.Length; i++)
         {

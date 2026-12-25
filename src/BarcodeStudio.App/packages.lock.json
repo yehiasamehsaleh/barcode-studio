@@ -15,16 +15,16 @@
         "resolved": "1.20.1",
         "contentHash": "+EVcEcKdq3gkw6iu8TYl2coJxfPnMi1YQc6eZ80BGNlw6mbBCxNGe6h4udDCwENYWsXFvYjoBc6412t40tl4ew=="
       },
-      "ZXing.Net": {
+      "ZXingCpp": {
         "type": "Transitive",
-        "resolved": "0.16.11",
-        "contentHash": "OZfAVu88hl87BffQ+rlWCj/vLvAhhCK4QnFaoveeF/MY8SjHNSYBQ3qyUEWlPKNgBQGh1syXhCDg10vUnCsqkg=="
+        "resolved": "0.5.6",
+        "contentHash": "l203qH7HnmurCn88nNaBorCDfzubkXzAuXdcOevhVcUwdjkS01epz0wPVfT1cH1OQLDuxDOWerpaKbb+qNOlGg=="
       },
       "barcodestudio.core": {
         "type": "Project",
         "dependencies": {
           "Microsoft.ML.OnnxRuntime": "[1.20.1, )",
-          "ZXing.Net": "[0.16.11, )"
+          "ZXingCpp": "[0.5.6, )"
         }
       }
     }

@@ -1,10 +1,7 @@
 using System.Globalization;
 using System.Security;
 using System.Text;
-using ZXing;
-using ZXing.Common;
-using ZXing.QrCode;
-using ZXing.QrCode.Internal;
+using ZXingCpp;
 
 namespace BarcodeStudio.Core;
 
@@ -17,14 +14,14 @@ public sealed class InvalidCodeTextException(string message, Exception? inner = 
 /// </summary>
 public sealed class GeneratedCode
 {
-    private readonly BitMatrix matrix;
+    private readonly bool[][] rows;
     private readonly int margin;
 
-    internal GeneratedCode(CodeKind kind, string text, BitMatrix matrix, int margin)
+    internal GeneratedCode(CodeKind kind, string text, bool[][] rows, int margin)
     {
         Kind = kind;
         Text = text;
-        this.matrix = matrix;
+        this.rows = rows;
         this.margin = margin;
     }
 
@@ -36,7 +33,7 @@ public sealed class GeneratedCode
     public bool IsBarcode => Kind != CodeKind.Qr;
 
     /// <summary>Width in modules, including the margin on both sides.</summary>
-    public int Width => matrix.Width + (2 * margin);
+    public int Width => rows[0].Length + (2 * margin);
 
     /// <summary>Height in modules, including margins and, for barcodes, the line of text.</summary>
     public int Height => IsBarcode ? BarHeight + TextHeight + 4 : Width;
@@ -48,12 +45,12 @@ public sealed class GeneratedCode
     /// <summary>The black rectangles, in modules. Neighbouring black modules in a row are joined.</summary>
     public IEnumerable<(int X, int Y, int Width, int Height)> BlackRectangles()
     {
-        for (int y = 0; y < (IsBarcode ? 1 : matrix.Height); y++)
+        for (int y = 0; y < rows.Length; y++)
         {
-            for (int x = 0; x < matrix.Width; x++)
+            for (int x = 0; x < rows[y].Length; x++)
             {
                 int start = x;
-                while (x < matrix.Width && matrix[x, y])
+                while (x < rows[y].Length && rows[y][x])
                 {
                     x++;
                 }
@@ -125,10 +122,9 @@ public static class CodeGenerator
         GeneratedCode code;
         try
         {
-            BitMatrix matrix = new MultiFormatWriter().encode(content, kind.ToFormat(), 0, 0, Options(kind, content).Hints);
-            code = new GeneratedCode(kind, content, matrix, kind == CodeKind.Qr ? 4 : 11);
+            code = new GeneratedCode(kind, content, Encode(kind, content), kind == CodeKind.Qr ? 4 : 11);
         }
-        catch (Exception error) when (error is WriterException or ArgumentException)
+        catch (Exception error) when (error.Message.Contains("too long", StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidCodeTextException($"This text is too long for a {kind.Name()}.", error);
         }
@@ -141,18 +137,19 @@ public static class CodeGenerator
         return code;
     }
 
-    private static EncodingOptions Options(CodeKind kind, string content)
+    /// <summary>Returns the black modules of each row. A barcode needs only one row.</summary>
+    private static bool[][] Encode(CodeKind kind, string content)
     {
-        if (kind != CodeKind.Qr)
-        {
-            return new EncodingOptions { Margin = 0, PureBarcode = true };
-        }
-        var options = new QrCodeEncodingOptions { Margin = 0, ErrorCorrection = ErrorCorrectionLevel.M };
-        if (!Ascii.IsValid(content))
-        {
-            options.CharacterSet = "UTF-8";
-        }
-        return options;
+        // Only plain English text can be passed as a string. Other text goes in as UTF-8, with a note in the code that says so.
+        bool plain = Ascii.IsValid(content);
+        string options = kind != CodeKind.Qr ? "" : plain ? "ecLevel=M" : "ecLevel=M,eci=UTF-8";
+        using var creator = new CreatorOptions(kind.ToFormat(), options);
+        using Barcode code = plain ? new Barcode(content, creator) : new Barcode(Encoding.UTF8.GetBytes(content), creator);
+        using var writer = new WriterOptions { Scale = 1, AddQuietZones = false, AddHRT = false };
+        using Image image = code.ToImage(writer);
+        byte[] pixels = image.ToArray();
+        return [.. Enumerable.Range(0, kind == CodeKind.Qr ? image.Height : 1)
+            .Select(y => pixels.Skip(y * image.Width).Take(image.Width).Select(value => value == 0).ToArray())];
     }
 
     private static string WithCheckDigit(string text, int length, CodeKind kind)

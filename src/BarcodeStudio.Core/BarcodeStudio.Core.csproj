@@ -5,7 +5,7 @@
   <ItemGroup>
     <!-- Not updated on purpose: versions 1.22 to 1.32 needed about 25 seconds to start on a test computer, this one 0.1 seconds. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.20.1" />
-    <PackageReference Include="ZXing.Net" Version="0.16.11" />
+    <PackageReference Include="ZXingCpp" Version="0.5.6" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../../model/code-detector.onnx" Link="code-detector.onnx" CopyToOutputDirectory="PreserveNewest" />

@@ -1,5 +1,4 @@
-using ZXing;
-using ZXing.Common;
+using ZXingCpp;
 
 namespace BarcodeStudio.Core;
 
@@ -8,18 +7,25 @@ public sealed record FoundCode(CodeKind? Kind, string? Text, Box Box, bool UsedM
 
 /// <summary>
 /// Reads codes in two steps. The whole image is searched first. Then every place the model points
-/// to that is still unread is cut out, enlarged and turned, and tried again.
+/// to that is still unread is cut out and tried again in several sizes and angles.
 /// </summary>
 public sealed class CodeReader(CodeDetector? detector)
 {
+    /// <summary>
+    /// Weak guesses of the model are tried too, but only reported when they can be read. A wrong guess
+    /// does no harm, because every supported code contains an error check.
+    /// </summary>
+    private const double MinimumScoreToTry = 0.1;
+
     private const int LargestSearchSize = 2400;
     private const int SmallImageSize = 1000;
     private const int SmallestCropSize = 400;
-    private const int LargestCropSize = 1000;
+    private const int LargestCropSize = 1600;
 
     // Reading a tilted barcode needs a line that crosses all bars, so several angles are tried.
-    private static readonly double[] BarcodeAngles = [0, 90, 45, 135, 22.5, 67.5, 112.5, 157.5];
+    private static readonly double[] BarcodeAngles = [0, 90, 30, 60, 120, 150];
     private static readonly double[] QrAngles = [0, 45];
+    private static readonly double[] CropScales = [1, 2, 0.67];
 
     public IReadOnlyList<FoundCode> Read(PixelImage image, CancellationToken cancellation = default)
     {
@@ -30,21 +36,19 @@ public sealed class CodeReader(CodeDetector? detector)
             return found;
         }
 
-        foreach (Detection place in detector.Detect(image))
+        foreach (Detection place in detector.Detect(image, MinimumScoreToTry).OrderByDescending(place => place.Score))
         {
             cancellation.ThrowIfCancellationRequested();
-            int known = found.FindIndex(code => place.Box.Contains((code.Box.Left + code.Box.Right) / 2, (code.Box.Top + code.Box.Bottom) / 2));
+            int known = found.FindIndex(code => place.Box.Contains(code.Box.CenterX, code.Box.CenterY) || code.Box.Contains(place.Box.CenterX, place.Box.CenterY));
             if (known >= 0)
             {
-                // The model outlines the whole code, while the first search only knows a few points of it.
-                if (!found[known].UsedModel)
-                {
-                    found[known] = found[known] with { Box = place.Box };
-                }
                 continue;
             }
-            Result? result = ReadPlace(image, place, cancellation);
-            found.Add(new FoundCode(result is null ? null : CodeKinds.FromFormat(result.BarcodeFormat), result?.Text, place.Box, true));
+            FoundCode? read = ReadPlace(image, place, cancellation);
+            if (read is not null || place.Score >= CodeDetector.DefaultMinimumScore)
+            {
+                found.Add(read ?? new FoundCode(null, null, place.Box, true));
+            }
         }
         return found;
     }
@@ -52,76 +56,78 @@ public sealed class CodeReader(CodeDetector? detector)
     private static List<FoundCode> SearchWholeImage(PixelImage image)
     {
         int longest = Math.Max(image.Width, image.Height);
-        List<FoundCode> found = SearchAtScale(image, Math.Min(1, (double)LargestSearchSize / longest));
-        if (longest < SmallImageSize)
+        double scale = Math.Min(1, (double)LargestSearchSize / longest);
+        List<FoundCode> found = SearchAtScale(image, scale);
+        // Small photos are often readable only after enlarging, large and noisy ones after shrinking.
+        foreach (FoundCode code in SearchAtScale(image, longest < SmallImageSize ? 2 : scale / 2))
         {
-            // Small codes are often readable only after enlarging. Codes that are already known are not added again.
-            foreach (FoundCode code in SearchAtScale(image, 2))
+            if (!found.Any(known => known.Text == code.Text && known.Kind == code.Kind && known.Box.Overlaps(code.Box)))
             {
-                if (!found.Any(known => known.Text == code.Text && known.Kind == code.Kind && Overlap(known.Box, code.Box)))
+                found.Add(code);
+            }
+        }
+        return found;
+    }
+
+    private static List<FoundCode> SearchAtScale(PixelImage image, double scale) =>
+        [.. Decode(scale == 1 ? image : Scale(image, scale), CodeKinds.AllFormats, Binarizer.LocalAverage)
+            .Select(code => code with { Box = code.Box.Divide(scale) })];
+
+    private static FoundCode? ReadPlace(PixelImage image, Detection place, CancellationToken cancellation)
+    {
+        double longest = Math.Max(place.Box.Width, place.Box.Height);
+        PixelImage crop = image.Crop(place.Box.Grow((longest * 0.12) + 4));
+        double size = Math.Max(crop.Width, crop.Height);
+        double firstSize = Math.Clamp(size, SmallestCropSize, LargestCropSize);
+        foreach (double factor in CropScales)
+        {
+            double scale = Math.Min(firstSize * factor, LargestCropSize) / size;
+            PixelImage sized = Math.Abs(scale - 1) < 0.01 ? crop : Scale(crop, scale);
+            foreach (double angle in place.IsQr ? QrAngles : BarcodeAngles)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                PixelImage turned = angle == 0 ? sized : sized.Rotate(angle);
+                // The usual method adapts to shadows. The global one is better for small, evenly lit codes.
+                foreach (Binarizer method in (Binarizer[])[Binarizer.LocalAverage, Binarizer.GlobalHistogram])
                 {
-                    found.Add(code);
+                    if (Decode(turned, place.IsQr ? CodeKinds.QrFormats : CodeKinds.BarcodeFormats, method).FirstOrDefault() is { } code)
+                    {
+                        return code with { Box = place.Box, UsedModel = true };
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static List<FoundCode> Decode(PixelImage image, BarcodeFormat[] formats, Binarizer method)
+    {
+        using var reader = new BarcodeReader { Formats = new BarcodeFormats(formats), Binarizer = method };
+        var found = new List<FoundCode>();
+        foreach (Barcode code in reader.Read(image.Rgb, image.Width, image.Height, ImageFormat.RGB, 3 * image.Width, 3))
+        {
+            using (code)
+            {
+                if (code.IsValid && code.Text.Length > 0)
+                {
+                    Position p = code.Position;
+                    int[] x = [p.TopLeft.X, p.TopRight.X, p.BottomRight.X, p.BottomLeft.X];
+                    int[] y = [p.TopLeft.Y, p.TopRight.Y, p.BottomRight.Y, p.BottomLeft.Y];
+                    CodeKind kind = CodeKinds.FromFormat(code.Format);
+                    string text = code.Text;
+                    // A UPC-A code is the same as an EAN-13 code that starts with 0. People know it by its 12 digits.
+                    if (kind is CodeKind.Ean13 or CodeKind.UpcA && text.Length == 13 && text[0] == '0')
+                    {
+                        kind = CodeKind.UpcA;
+                        text = text[1..];
+                    }
+                    found.Add(new FoundCode(kind, text, new Box(x.Min(), y.Min(), x.Max(), y.Max()), false));
                 }
             }
         }
         return found;
     }
 
-    private static bool Overlap(Box a, Box b) => a.Left <= b.Right && b.Left <= a.Right && a.Top <= b.Bottom && b.Top <= a.Bottom;
-
-    private static List<FoundCode> SearchAtScale(PixelImage image, double scale)
-    {
-        PixelImage searched = scale == 1 ? image : Scale(image, scale);
-        Result[] results = Reader(CodeKinds.AllFormats, global: false).DecodeMultiple(Source(searched)) ?? [];
-        return [.. results.Select(result => new FoundCode(CodeKinds.FromFormat(result.BarcodeFormat), result.Text, Around(result.ResultPoints, scale, image), false))];
-    }
-
-    private static Box Around(ResultPoint[] points, double scale, PixelImage image)
-    {
-        ResultPoint[] known = [.. points.Where(point => point is not null)];
-        if (known.Length == 0)
-        {
-            return new Box(0, 0, image.Width, image.Height);
-        }
-        var box = new Box(known.Min(p => p.X) / scale, known.Min(p => p.Y) / scale, known.Max(p => p.X) / scale, known.Max(p => p.Y) / scale);
-        return box.Grow(Math.Max(box.Width, box.Height) * 0.1);
-    }
-
-    private static Result? ReadPlace(PixelImage image, Detection place, CancellationToken cancellation)
-    {
-        double longest = Math.Max(place.Box.Width, place.Box.Height);
-        PixelImage crop = image.Crop(place.Box.Grow((longest * 0.12) + 4));
-        double size = Math.Max(crop.Width, crop.Height);
-        double scale = Math.Clamp(size, SmallestCropSize, LargestCropSize) / size;
-        if (Math.Abs(scale - 1) > 0.01)
-        {
-            crop = Scale(crop, scale);
-        }
-        IList<BarcodeFormat> formats = place.IsQr ? [BarcodeFormat.QR_CODE] : CodeKinds.BarcodeFormats;
-        foreach (double angle in place.IsQr ? QrAngles : BarcodeAngles)
-        {
-            cancellation.ThrowIfCancellationRequested();
-            LuminanceSource source = Source(angle == 0 ? crop : crop.Rotate(angle));
-            Result? result = Reader(formats, global: false).Decode(source) ?? Reader(formats, global: true).Decode(source);
-            if (result is not null)
-            {
-                return result;
-            }
-        }
-        return null;
-    }
-
     private static PixelImage Scale(PixelImage image, double scale) =>
         image.Resize(Math.Max(1, (int)Math.Round(image.Width * scale)), Math.Max(1, (int)Math.Round(image.Height * scale)));
-
-    private static RGBLuminanceSource Source(PixelImage image) =>
-        new(image.Rgb, image.Width, image.Height, RGBLuminanceSource.BitmapFormat.RGB24);
-
-    /// <summary>The usual method adapts to shadows. The global one is better for small, evenly lit codes.</summary>
-    private static BarcodeReaderGeneric Reader(IList<BarcodeFormat> formats, bool global) =>
-        new(null, source => global ? new GlobalHistogramBinarizer(source) : new HybridBinarizer(source), null)
-        {
-            AutoRotate = true,
-            Options = new DecodingOptions { TryHarder = true, TryInverted = true, PossibleFormats = formats },
-        };
 }
