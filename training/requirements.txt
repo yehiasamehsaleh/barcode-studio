@@ -1,0 +1,8 @@
+# Versions used for the published model. Install torch and torchvision for your own GPU from pytorch.org.
+torch==2.5.1
+torchvision==0.20.1
+numpy==1.26.4
+onnx==1.24.0
+onnxruntime==1.29.0
+pillow==12.2.0
+opencv-python-headless==4.9.0.80

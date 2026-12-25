@@ -1,0 +1,56 @@
+{
+  "best_epoch": 32,
+  "validation": {
+    "barcode": {
+      "ap50": 0.8209,
+      "recall": 0.7875,
+      "precision": 0.8873,
+      "objects": 80
+    },
+    "qr": {
+      "ap50": 0.8993,
+      "recall": 0.7674,
+      "precision": 1.0,
+      "objects": 86
+    },
+    "mean_ap50": 0.8601
+  },
+  "test": {
+    "barcode": {
+      "ap50": 0.886,
+      "recall": 0.8734,
+      "precision": 1.0,
+      "objects": 79
+    },
+    "qr": {
+      "ap50": 0.1819,
+      "recall": 0.15,
+      "precision": 0.8438,
+      "objects": 540
+    },
+    "mean_ap50": 0.534
+  },
+  "test_with_few_codes": {
+    "max_codes": 10,
+    "photos": 135,
+    "barcode": {
+      "ap50": 0.886,
+      "recall": 0.8734,
+      "precision": 1.0,
+      "objects": 79
+    },
+    "qr": {
+      "ap50": 0.7239,
+      "recall": 0.6694,
+      "precision": 0.931,
+      "objects": 121
+    },
+    "mean_ap50": 0.805
+  },
+  "photos": {
+    "train": 667,
+    "val": 143,
+    "test": 142
+  },
+  "score_threshold": 0.4
+}

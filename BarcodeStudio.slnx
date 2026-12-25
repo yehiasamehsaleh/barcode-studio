@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BarcodeStudio.App/BarcodeStudio.App.csproj" />
+    <Project Path="src/BarcodeStudio.Core/BarcodeStudio.Core.csproj" />
+    <Project Path="src/BarcodeStudio.Evaluate/BarcodeStudio.Evaluate.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BarcodeStudio.Tests/BarcodeStudio.Tests.csproj" />
+  </Folder>
+</Solution>
