@@ -137,6 +137,18 @@ public sealed class CodeReader(CodeDetector? detector)
             }
         }
 
+        // Blurred codes, as from an out-of-focus photo: an unsharp mask restores the softened edges.
+        // Trusts the same strong-check kinds as the even-light and stretch passes, because the image
+        // was changed to make it readable.
+        foreach (double factor in CropScales[..2])
+        {
+            PixelImage sharp = Scale(crop, Math.Min(usual * factor, largest)).Sharpen();
+            foreach (double angle in angles)
+            {
+                yield return (angle == 0 ? sharp : sharp.Rotate(angle), CodeKinds.StrongCheck);
+            }
+        }
+
         // Codes seen from the side look narrow, so they are stretched in one direction.
         foreach ((double x, double y) in Stretches)
         {
