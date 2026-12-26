@@ -150,6 +150,46 @@ public sealed class PixelImage
         return new PixelImage(Width, Height, result);
     }
 
+    /// <summary>
+    /// Returns a gray copy with crisper edges by an unsharp mask: every pixel is pushed away from the
+    /// average of its small neighbourhood. This restores the bar edges that blur softened, so a code
+    /// from a slightly out-of-focus photo can be read. Faint detail that is already gone cannot return.
+    /// </summary>
+    public PixelImage Sharpen()
+    {
+        const int Reach = 2;
+        const double Amount = 1.5;
+        double[] sums = new double[(Width + 1) * (Height + 1)];
+        double[] gray = new double[Width * Height];
+        for (int y = 0; y < Height; y++)
+        {
+            double row = 0;
+            for (int x = 0; x < Width; x++)
+            {
+                int i = (y * Width) + x;
+                gray[i] = (0.299 * Rgb[i * 3]) + (0.587 * Rgb[(i * 3) + 1]) + (0.114 * Rgb[(i * 3) + 2]);
+                row += gray[i];
+                sums[((y + 1) * (Width + 1)) + x + 1] = sums[(y * (Width + 1)) + x + 1] + row;
+            }
+        }
+        byte[] result = new byte[Rgb.Length];
+        Parallel.For(0, Height, y =>
+        {
+            int top = Math.Max(0, y - Reach), bottom = Math.Min(Height, y + Reach + 1);
+            for (int x = 0; x < Width; x++)
+            {
+                int left = Math.Max(0, x - Reach), right = Math.Min(Width, x + Reach + 1);
+                double sum = sums[(bottom * (Width + 1)) + right] - sums[(top * (Width + 1)) + right]
+                    - sums[(bottom * (Width + 1)) + left] + sums[(top * (Width + 1)) + left];
+                double average = sum / ((right - left) * (bottom - top));
+                int i = (y * Width) + x;
+                byte value = (byte)Math.Clamp(gray[i] + (Amount * (gray[i] - average)), 0, 255);
+                result[i * 3] = result[(i * 3) + 1] = result[(i * 3) + 2] = value;
+            }
+        });
+        return new PixelImage(Width, Height, result);
+    }
+
     /// <summary>Turns the image by any angle on a white background large enough to hold it.</summary>
     public PixelImage Rotate(double degrees)
     {

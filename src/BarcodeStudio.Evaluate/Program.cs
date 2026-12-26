@@ -1,13 +1,21 @@
-// Counts how many photos in a folder have at least one code the app can read.
+// Counts how many photos in a folder have at least one code the app can read, or with --synthetic
+// measures correctness on generated codes whose text is known.
 // Usage: dotnet run --project src/BarcodeStudio.Evaluate -c Release -- FOLDER [EVERY_NTH_TO_SKIP]
+//    or: dotnet run --project src/BarcodeStudio.Evaluate -c Release -- --synthetic
 using System.Globalization;
 using System.IO;
 using BarcodeStudio.App;
 using BarcodeStudio.Core;
+using BarcodeStudio.Evaluate;
+
+if (args is ["--synthetic"])
+{
+    return SyntheticBenchmark.Run();
+}
 
 if (args.Length is not (1 or 2) || !Directory.Exists(args[0]) || (args.Length == 2 && !(int.TryParse(args[1], out int n) && n > 1)))
 {
-    Console.Error.WriteLine("Usage: FOLDER [EVERY_NTH_TO_SKIP]");
+    Console.Error.WriteLine("Usage: FOLDER [EVERY_NTH_TO_SKIP]  (or --synthetic)");
     return 2;
 }
 
