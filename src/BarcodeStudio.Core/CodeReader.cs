@@ -8,7 +8,7 @@ public sealed record FoundCode(string? Kind, string? Text, Box Box, bool UsedMod
 /// <summary>
 /// Reads codes in two steps. The whole image is searched first. Then every place the model points
 /// to that is still unread is cut out and tried again: in several sizes and angles, with evened light,
-/// and stretched.
+/// stretched, and with a second reader.
 /// </summary>
 public sealed class CodeReader(CodeDetector? detector)
 {
@@ -98,6 +98,16 @@ public sealed class CodeReader(CodeDetector? detector)
                 {
                     return code with { Box = place.Box, UsedModel = true };
                 }
+            }
+        }
+
+        PixelImage usual = Scale(crop, Math.Clamp(longest, SmallestCropSize, LargestCropSize) / longest);
+        foreach (PixelImage version in (PixelImage[])[usual, usual.EvenLight()])
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (SecondReader.Read(version, place.IsQr) is { } second)
+            {
+                return new FoundCode(second.Kind, second.Text, place.Box, true);
             }
         }
         return null;

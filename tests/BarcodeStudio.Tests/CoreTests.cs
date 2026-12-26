@@ -137,4 +137,26 @@ public sealed class CoreTests
             Assert.All(new CodeReader(detector).Read(scene), code => Assert.True(code.Text is null or "8005235212442", $"at {angle} degrees: {code.Kind} {code.Text}"));
         }
     }
+
+    [Theory]
+    [InlineData(CodeKind.Ean13, "4006381333931")]
+    [InlineData(CodeKind.UpcA, "036000291452")]
+    [InlineData(CodeKind.Qr, "https://example.com/second")]
+    [InlineData(CodeKind.Qr, "caf\u00e9 \u0645\u0631\u062d\u0628\u0627")]
+    public void The_second_reader_works_on_its_own(CodeKind kind, string text)
+    {
+        PixelImage scene = ImageFiles.ToPixels(Scene.Draw(600, 500, new Scene.Label(kind, text, 300, 250, 3, 3)));
+        Assert.Equal((kind.Name(), text), SecondReader.Read(scene, kind == CodeKind.Qr));
+    }
+
+    [Fact]
+    public void The_second_reader_invents_nothing()
+    {
+        PixelImage empty = ImageFiles.ToPixels(Scene.Draw(600, 500));
+        Assert.Null(SecondReader.Read(empty, true));
+        Assert.Null(SecondReader.Read(empty, false));
+        Assert.True(SecondReader.HasRightCheckDigit("4006381333931"));
+        Assert.False(SecondReader.HasRightCheckDigit("4006381333930"));
+        Assert.False(SecondReader.HasRightCheckDigit("40063813339a1"));
+    }
 }

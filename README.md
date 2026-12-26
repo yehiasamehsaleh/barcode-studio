@@ -1,13 +1,15 @@
 # Barcode Studio
 
-A Windows app that reads and creates QR codes, EAN-13, UPC-A and Code 128. A small model, trained on a Kaggle dataset, helps it find codes that a normal reader misses, such as tilted barcodes and small QR codes.
+A Windows app that reads and creates barcodes and QR codes. It reads image files and pictures from the clipboard.
 
 ![Three codes found in one picture](docs/read.png)
 
 ## What it does
 
 - **Read:** open, paste or drop an image. Every code found is outlined and listed, and its text can be copied. Codes that are visible but not readable are marked too.
-- **Create:** type the text, choose a size, and save a PNG or SVG. Check digits are added or checked for you, and every new code is read back before you can save it.
+- **Create:** make a QR code, EAN-13, UPC-A or Code 128, choose a size, and save a PNG or SVG. Check digits are added or checked for you, and every new code is read back before you can save it.
+
+It reads QR Code (also Micro QR and rMQR), Aztec, Data Matrix, PDF417, MaxiCode, EAN-13, EAN-8, UPC-A, Code 128, Code 39, Code 93, Codabar, ITF and GS1 DataBar.
 
 Everything runs on your computer. Images are not uploaded, and web addresses in codes are never opened. Invisible characters in a code's text are shown, because they can disguise an address.
 
@@ -15,53 +17,42 @@ Everything runs on your computer. Images are not uploaded, and web addresses in 
 
 ## Run it
 
-You need Windows 10 or 11 and the .NET 10 SDK.
+You need 64-bit Windows 10 or 11 and the .NET 10 SDK.
 
 ```
 dotnet run --project src/BarcodeStudio.App -c Release
 ```
 
-## How much the model helps
+## How it reads
 
-The model finds where a code is. ZXing.Net then reads the enlarged and straightened part of the image. This table compares ZXing.Net alone with both together, on 142 photos that were not used for training. Both versions also try an enlarged copy of small photos.
+1. zxing-cpp searches the whole image in two sizes.
+2. A YOLOv8 model finds every place that looks like a code.
+3. Each place that is still unread is cut out and tried in several sizes and angles, with evened light, and stretched.
+4. OpenCV is asked last, as a second reader.
 
-| Photos with at least one code read | ZXing.Net alone | With the model |
-| --- | --- | --- |
-| 67 barcode photos | 32 | 39 |
-| 75 QR code photos | 17 | 38 |
+**It prefers no answer to a wrong one.** A barcode counts only when at least five scan lines give the same number, or when OpenCV reads the same number in two sizes. In a test with tilted barcodes, 10 of 22 results with fewer than four agreeing lines were wrong, and none of 462 results with four or more.
 
-Reading took 171 ms per photo on average without the model and 368 ms with it, on one desktop computer without using the graphics card.
+## How well it works
 
-Many of these photos are blurred, damaged, very dark or have strong glare on purpose, so clear photos should do better.
+A photo counts as read when at least one code in it was read. The app gets one still photo, unlike a phone, which tries many video pictures until one works.
 
-How well the model finds codes in the same test photos:
+| Photos | Read |
+| --- | --- |
+| 625 photos from [Barcode and QR Code Image Dataset](https://www.kaggle.com/datasets/mo7amed/barcode-and-qr-code-image-dataset) | 545 (87.2%) |
 
-| | Average precision (AP50) | Found | Correct when it reports one |
-| --- | --- | --- | --- |
-| Barcodes (79) | 0.886 | 87% | 100% |
-| QR codes, photos with at most 10 codes (121) | 0.724 | 67% | 93% |
-| QR codes, all test photos (540) | 0.182 | 15% | 84% |
+What it misses in these photos includes postal barcodes and Code 11, which it does not support, and blurred photos from old cameras.
 
-The last row is low because seven photos hold about 60 tiny codes each, and the model misses most of them. It is not suited to sheets full of small codes.
+On 348 of these photos, OpenCV on its own also gave a result. It matched the app's on 343. None of the other five was found to be a mistake of the app. The remaining results were not checked against a second source.
 
-All values are in `model/metrics.json`. This is one training run on a small dataset, so expect other results on other photos.
+These photos were also used to find and fix mistakes in the app, so other photos can give a different result.
 
-### Keeping the test honest
-
-Many photos in the dataset show the same object. A simple random split puts near-copies in both the training and the test photos, which makes the result look better than it is. `training/prepare.py` therefore groups photos that contain the same code or look alike, and keeps each group in one set. A few dark photos of one scene may still be shared.
-
-## Train the model again
-
-Download [Barcode & QR Codes](https://www.kaggle.com/datasets/jonathanimmanuel/barcode-and-qr) (237 MB, CC BY 4.0) and unpack it. Then:
+To repeat the count, unpack the dataset and run this. The number 6 leaves out every sixth photo, which was used during development.
 
 ```
-pip install -r training/requirements.txt
-python training/prepare.py DATASET_FOLDER split.json
-python training/train.py DATASET_FOLDER split.json model
-dotnet run --project src/BarcodeStudio.Evaluate -c Release -- DATASET_FOLDER split.json
+dotnet run --project src/BarcodeStudio.Evaluate -c Release -- DATASET_FOLDER 6
 ```
 
-Training took 17 minutes on an NVIDIA RTX 2060.
+A photo that cannot be read takes several seconds, because everything is tried.
 
 ## Tests
 
@@ -71,9 +62,10 @@ dotnet run --project tests/BarcodeStudio.Tests
 
 ## Limits
 
-- No webcam. It reads image files and the clipboard.
-- Other kinds of codes, such as Data Matrix, PDF417 and EAN-8, are not supported.
+- No live camera.
+- UPC-E is not read, because too many of its results were wrong numbers.
+- Very dark, crumpled or strongly tilted codes often stay unread.
 
 ## Licence
 
-The code is under the MIT licence. The dataset and libraries have their own licences, listed in [THIRD-PARTY.md](THIRD-PARTY.md).
+AGPL-3.0, because the YOLOv8 model is under that licence. See [LICENSE](LICENSE) and [THIRD-PARTY.md](THIRD-PARTY.md).

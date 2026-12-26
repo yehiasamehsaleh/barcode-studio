@@ -11,6 +11,18 @@
           "Microsoft.ML.OnnxRuntime.Managed": "1.20.1"
         }
       },
+      "OpenCvSharp4": {
+        "type": "Direct",
+        "requested": "[4.14.0.20261127, )",
+        "resolved": "4.14.0.20261127",
+        "contentHash": "3hryJS8kw169RQHyyr3RWgyFzgvz5G9w+VdLxzqv9NwsiZ/UeMTtL6kQEWjwNVsheaQDN4yeFtv9g9SD+ENS3Q=="
+      },
+      "OpenCvSharp4.runtime.win": {
+        "type": "Direct",
+        "requested": "[4.14.0.20261127, )",
+        "resolved": "4.14.0.20261127",
+        "contentHash": "cOS7u1xyY9O/DPmZuTi//5/rgcNUmT1T1A5zUyavpbTZuXpTveJqFKw02kjRIW2F5Pz/ktcXgvAdyX/znhdAvA=="
+      },
       "ZXingCpp": {
         "type": "Direct",
         "requested": "[0.5.6, )",

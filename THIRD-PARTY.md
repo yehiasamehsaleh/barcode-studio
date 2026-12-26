@@ -2,11 +2,10 @@
 
 | What | Used for | Licence |
 | --- | --- | --- |
-| [Barcode & QR Codes](https://www.kaggle.com/datasets/jonathanimmanuel/barcode-and-qr) by jonathanimmanuel on Kaggle | Training and testing the model | CC BY 4.0 |
-| torchvision SSDLite320 MobileNetV3, trained on COCO | Starting point for the model | BSD 3-Clause |
-| ZXing.Net | Reading and creating codes | Apache 2.0 |
-| ONNX Runtime | Running the model in the app | MIT |
+| [weebi_barcode_detector](https://huggingface.co/weebi/weebi_barcode_detector) by weebi, a YOLOv8 model made with Ultralytics | Finding codes (`model/yolov8-codes.onnx`, unchanged apart from its file name) | AGPL-3.0 |
+| 1d2d_bb dataset by yusuf-dogan on Roboflow | The photos that model was trained on | CC BY 4.0 |
+| ZXingCpp (zxing-cpp) | Reading and creating codes | Apache 2.0 |
+| OpenCV through OpenCvSharp4 | Second reader | Apache 2.0 |
+| ONNX Runtime | Running the model | MIT |
 
-The dataset is not part of this repository. Changes made to it for training: one label typed as `d` is read as `barcode`, and photos are resized, cropped, turned and recoloured at random.
-
-The file names in the dataset suggest that its author combined photos from older public barcode and QR code collections. The dataset page is the only source used here, and its stated licence is the one given above.
+Because the model is under AGPL-3.0, this app is published under AGPL-3.0 as well.

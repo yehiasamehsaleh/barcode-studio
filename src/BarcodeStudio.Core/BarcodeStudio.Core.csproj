@@ -6,8 +6,13 @@
     <!-- Not updated on purpose: versions 1.22 to 1.32 needed about 25 seconds to start on a test computer, this one 0.1 seconds. -->
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.20.1" />
     <PackageReference Include="ZXingCpp" Version="0.5.6" />
+    <PackageReference Include="OpenCvSharp4" Version="4.14.0.20261127" />
+    <PackageReference Include="OpenCvSharp4.runtime.win" Version="4.14.0.20261127" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../../model/yolov8-codes.onnx" Link="yolov8-codes.onnx" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="BarcodeStudio.Tests" />
   </ItemGroup>
 </Project>

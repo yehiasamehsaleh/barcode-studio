@@ -1,67 +1,45 @@
-// Compares reading with and without the trained model on photos the model has never seen.
-// Usage: dotnet run --project src/BarcodeStudio.Evaluate -c Release -- DATASET_FOLDER split.json test|val
-// Use val while changing the program, and test only for the final result.
-using System.Diagnostics;
+// Counts how many photos in a folder have at least one code the app can read.
+// Usage: dotnet run --project src/BarcodeStudio.Evaluate -c Release -- FOLDER [EVERY_NTH_TO_SKIP]
 using System.Globalization;
 using System.IO;
-using System.Text.Json;
 using BarcodeStudio.App;
 using BarcodeStudio.Core;
 
-if (args.Length != 3 || args[2] is not ("test" or "val"))
+if (args.Length is not (1 or 2) || !Directory.Exists(args[0]) || (args.Length == 2 && !(int.TryParse(args[1], out int n) && n > 1)))
 {
-    Console.Error.WriteLine("Usage: DATASET_FOLDER split.json test|val");
+    Console.Error.WriteLine("Usage: FOLDER [EVERY_NTH_TO_SKIP]");
     return 2;
 }
 
-using JsonDocument split = JsonDocument.Parse(File.ReadAllText(args[1]));
-var photos = split.RootElement.GetProperty(args[2]).EnumerateArray().Select(entry => (
-    File: entry.GetProperty("file").GetString()!,
-    Objects: entry.GetProperty("objects").EnumerateArray().Select(o => (
-        IsQr: o.GetProperty("label").GetString() == "qr",
-        Box: ToBox([.. o.GetProperty("box").EnumerateArray().Select(v => v.GetDouble())]))).ToList())).ToList();
+int skip = args.Length == 2 ? int.Parse(args[1], CultureInfo.InvariantCulture) : 0;
+string[] kinds = [".jpg", ".jpeg", ".png"];
+string[] files = [.. Directory.EnumerateFiles(args[0], "*", SearchOption.AllDirectories)
+    .Where(file => kinds.Contains(Path.GetExtension(file).ToLowerInvariant()))
+    .OrderBy(Path.GetDirectoryName, StringComparer.OrdinalIgnoreCase).ThenBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+    .Where((_, i) => skip == 0 || i % skip != 0)];
+if (files.Length == 0)
+{
+    Console.Error.WriteLine($"No photos in {args[0]}");
+    return 1;
+}
 
 using CodeDetector detector = CodeDetector.LoadDefault();
-var totals = new Dictionary<string, (int Objects, int Without, int With, int Photos, int PhotosWithout, int PhotosWith)>();
-double timeWithout = 0, timeWith = 0;
-var outside = new List<string>();
-
-foreach (var photo in photos)
+int read = 0, failed = 0;
+foreach (string file in files)
 {
-    using FileStream stream = File.OpenRead(Path.Combine(args[0], photo.File));
-    PixelImage image = ImageFiles.ToPixels(ImageFiles.Load(stream));
-    var watch = Stopwatch.StartNew();
-    IReadOnlyList<FoundCode> without = new CodeReader(null).Read(image);
-    timeWithout += watch.Elapsed.TotalSeconds;
-    watch.Restart();
-    IReadOnlyList<FoundCode> with = new CodeReader(detector).Read(image);
-    timeWith += watch.Elapsed.TotalSeconds;
-
-    string kind = photo.Objects[0].IsQr ? "QR photos" : "barcode photos";
-    int readWithout = CountRead(photo.Objects, without), readWith = CountRead(photo.Objects, with);
-    var t = totals.GetValueOrDefault(kind);
-    totals[kind] = (t.Objects + photo.Objects.Count, t.Without + readWithout, t.With + readWith,
-        t.Photos + 1, t.PhotosWithout + (readWithout > 0 ? 1 : 0), t.PhotosWith + (readWith > 0 ? 1 : 0));
-    outside.AddRange(with.Where(code => code.Text is not null && !photo.Objects.Any(o => Inside(o, code))).Select(code => $"{photo.File}: {code.Kind} {code.Text}"));
+    try
+    {
+        using FileStream stream = File.OpenRead(file);
+        string[] texts = [.. new CodeReader(detector).Read(ImageFiles.ToPixels(ImageFiles.Load(stream)))
+            .Where(code => code.Text is not null).Select(code => $"{code.Kind} {code.Text}")];
+        read += texts.Length > 0 ? 1 : 0;
+        Console.WriteLine($"{Path.GetFileName(file)}: {(texts.Length > 0 ? string.Join(" | ", texts).ReplaceLineEndings(" ") : "not read")}");
+    }
+    catch (Exception error) when (error is IOException or NotSupportedException or FileFormatException)
+    {
+        failed++;
+        Console.Error.WriteLine($"{file}: could not be opened. {error.Message}");
+    }
 }
-
-foreach ((string kind, var t) in totals)
-{
-    Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-        $"{kind,-15} {t.Photos,3} photos with a code read: {t.PhotosWithout,3} -> {t.PhotosWith,3}   codes read: {t.Without,3} -> {t.With,3} of {t.Objects}"));
-}
-Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-    $"average time per photo: {timeWithout / photos.Count * 1000:F0} ms -> {timeWith / photos.Count * 1000:F0} ms"));
-Console.WriteLine($"codes read outside every labelled box: {outside.Count}");
-outside.ForEach(line => Console.WriteLine("  " + line));
-return 0;
-
-static Box ToBox(double[] v) => new(v[0], v[1], v[2], v[3]);
-
-static bool Inside((bool IsQr, Box Box) labelled, FoundCode code) =>
-    labelled.IsQr == (code.Kind == CodeKind.Qr.Name())
-    && labelled.Box.Grow(5).Contains(code.Box.CenterX, code.Box.CenterY);
-
-// Each labelled code counts at most once.
-static int CountRead(List<(bool IsQr, Box Box)> labelled, IReadOnlyList<FoundCode> found) =>
-    labelled.Count(o => found.Any(code => code.Text is not null && Inside(o, code)));
+Console.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{read} of {files.Length} photos read ({100.0 * read / files.Length:F1}%), {failed} could not be opened"));
+return failed == 0 ? 0 : 1;
